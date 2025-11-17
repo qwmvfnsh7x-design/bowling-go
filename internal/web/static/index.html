@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bowling Center Dashboard</title>
+  <style>
+    :root {
+      font-family: "Inter", Arial, sans-serif;
+      color: #f0f4f8;
+      background: #0f172a;
+    }
+    body { margin: 2rem auto; max-width: 960px; }
+    h1 { margin-bottom: 0.25rem; font-weight: 600; }
+    #status { margin-bottom: 1rem; color: #94a3b8; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border-bottom: 1px solid #1e293b; padding: 0.75rem 0.5rem; text-align: left; }
+    th { color: #94a3b8; font-weight: 500; }
+    .card { border: 1px solid #1d2b3f; padding: 1rem 1.25rem; margin-bottom: 1.5rem; border-radius: 12px; background: #111f37; box-shadow: 0 8px 30px rgba(0,0,0,0.25); }
+    .pill { display: inline-flex; align-items: center; padding: 0.2rem 0.75rem; margin: 0 0.35rem 0.35rem 0; border-radius: 999px; background: #1d4ed8; font-size: 0.85rem; }
+    .progress { background: #1e2f49; border-radius: 999px; height: 12px; overflow: hidden; margin-top: 0.35rem; }
+    .progress-bar { height: 100%; background: linear-gradient(90deg,#22d3ee,#14b8a6); width: 0%; transition: width 0.4s ease; }
+    .lane-label { font-weight: 600; }
+    .metrics { display: flex; gap: 1rem; flex-wrap: wrap; }
+    .metric { flex: 1; min-width: 140px; background: #0f1a2f; border-radius: 10px; padding: 0.75rem; text-align: center; }
+    .metric span { display: block; font-size: 1.75rem; font-weight: 600; color: #e2e8f0; }
+    #history { list-style: none; padding-left: 0; margin: 0; max-height: 200px; overflow-y: auto; }
+    #history li { font-size: 0.95rem; padding: 0.4rem 0; border-bottom: 1px solid #1e293b; }
+    #history li:last-child { border-bottom: none; }
+    .muted { color: #64748b; }
+  </style>
+</head>
+<body>
+  <h1>Bowling Center Dashboard</h1>
+  <div id="status">Connecting…</div>
+
+  <div class="card">
+    <h2>Lanes</h2>
+    <table>
+      <thead><tr><th>Lane</th><th>Progress</th></tr></thead>
+      <tbody id="lanesBody"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Queue</h2>
+    <div id="queue"></div>
+  </div>
+
+  <div class="card">
+    <h2>Summary</h2>
+    <div class="metrics">
+      <div class="metric">
+        <small class="muted">Playing</small>
+        <span id="playingCount">0</span>
+      </div>
+      <div class="metric">
+        <small class="muted">Queue</small>
+        <span id="queueCount">0</span>
+      </div>
+      <div class="metric">
+        <small class="muted">Served</small>
+        <span id="served">0</span>
+      </div>
+      <div class="metric">
+        <small class="muted">Abandoned</small>
+        <span id="abandoned">0</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Event log</h2>
+    <ul id="history" class="muted" data-empty="true">
+      <li class="muted">Waiting for events…</li>
+    </ul>
+  </div>
+
+  <script>
+    const lanesBody = document.getElementById('lanesBody');
+    const queueEl = document.getElementById('queue');
+    const statusEl = document.getElementById('status');
+    const servedEl = document.getElementById('served');
+    const abandonedEl = document.getElementById('abandoned');
+    const playingCountEl = document.getElementById('playingCount');
+    const queueCountEl = document.getElementById('queueCount');
+    const historyEl = document.getElementById('history');
+
+    let prevSummary = {
+      served: 0,
+      abandoned: 0,
+      queue: 0,
+    };
+
+    function addEvent(text) {
+      if (historyEl.dataset.empty === 'true') {
+        historyEl.innerHTML = '';
+        historyEl.dataset.empty = 'false';
+      }
+      const item = document.createElement('li');
+      item.textContent = `${new Date().toLocaleTimeString()} — ${text}`;
+      historyEl.prepend(item);
+      while (historyEl.children.length > 8) {
+        historyEl.removeChild(historyEl.lastChild);
+      }
+    }
+
+    function renderSnapshot(snap) {
+      const updatedAt = new Date(snap.timestamp);
+      statusEl.textContent = `Updated ${updatedAt.toLocaleTimeString()} • ${Object.keys(snap.lanes || {}).length} lanes active`;
+      lanesBody.innerHTML = '';
+      const laneIds = Object.keys(snap.lanes || {}).map(Number).sort((a, b) => a - b);
+      if (laneIds.length === 0) {
+        lanesBody.innerHTML = '<tr><td colspan="2" class="muted">All lanes idle</td></tr>';
+      } else {
+        laneIds.forEach(lane => {
+          const status = snap.lanes[lane];
+          const started = new Date(status.startedAt).getTime();
+          const duration = Math.max(status.durationMs || 1, 1);
+          const elapsed = Math.max(Date.now() - started, 0);
+          const percent = Math.min(100, Math.round((elapsed / duration) * 100));
+
+          const row = document.createElement('tr');
+          row.innerHTML = `
+            <td>${lane}</td>
+            <td>
+              <div class="lane-label">Client ${status.clientId}</div>
+              <div class="progress">
+                <div class="progress-bar" style="width:${percent}%"></div>
+              </div>
+              <small class="muted">${percent}% • ${Math.round(duration/1000)}s game</small>
+            </td>`;
+          lanesBody.appendChild(row);
+        });
+      }
+
+      const waiting = snap.waiting || [];
+      if (waiting.length === 0) {
+        queueEl.textContent = 'Queue empty';
+      } else {
+        queueEl.innerHTML = '';
+        waiting.forEach(id => {
+          const pill = document.createElement('span');
+          pill.className = 'pill';
+          pill.textContent = `Client ${id}`;
+          queueEl.appendChild(pill);
+        });
+      }
+
+      playingCountEl.textContent = laneIds.length;
+      queueCountEl.textContent = snap.queueSize ?? waiting.length ?? 0;
+      servedEl.textContent = snap.totalServed ?? 0;
+      abandonedEl.textContent = snap.totalAbandoned ?? 0;
+
+      if (snap.totalServed > prevSummary.served) {
+        addEvent(`Finished ${snap.totalServed - prevSummary.served} game(s).`);
+      }
+      if (snap.totalAbandoned > prevSummary.abandoned) {
+        addEvent(`${snap.totalAbandoned - prevSummary.abandoned} client(s) left the queue.`);
+      }
+      if ((snap.queueSize ?? 0) > prevSummary.queue) {
+        addEvent(`Queue grew to ${snap.queueSize}.`);
+      } else if ((snap.queueSize ?? 0) < prevSummary.queue) {
+        addEvent(`Queue shrank to ${snap.queueSize}.`);
+      }
+
+      prevSummary = {
+        served: snap.totalServed ?? 0,
+        abandoned: snap.totalAbandoned ?? 0,
+        queue: snap.queueSize ?? 0,
+      };
+    }
+
+    const evtSource = new EventSource('/stream');
+    evtSource.onopen = () => {
+      statusEl.textContent = 'Connected, waiting for updates…';
+    };
+    evtSource.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        renderSnapshot(data);
+      } catch (err) {
+        console.error('Failed to parse snapshot', err);
+      }
+    };
+    evtSource.onerror = () => {
+      statusEl.textContent = 'Disconnected, retrying…';
+    };
+  </script>
+</body>
+</html>
+

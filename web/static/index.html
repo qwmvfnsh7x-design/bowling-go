@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bowling Center Dashboard</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 2rem; background-color: #101820; color: #f0f0f0; }
+    h1 { margin-bottom: 0.5rem; }
+    #status { margin-bottom: 1rem; }
+    table { border-collapse: collapse; width: 100%; margin-bottom: 1.5rem; }
+    th, td { border: 1px solid #333; padding: 0.5rem; text-align: left; }
+    .card { border: 1px solid #333; padding: 1rem; margin-bottom: 1rem; border-radius: 8px; background: #1f2a3a; }
+    .pill { display: inline-block; padding: 0.2rem 0.6rem; margin-right: 0.3rem; border-radius: 999px; background: #007acc; }
+  </style>
+</head>
+<body>
+  <h1>Bowling Center Dashboard</h1>
+  <div id="status">Connecting…</div>
+
+  <div class="card">
+    <h2>Lanes</h2>
+    <table>
+      <thead><tr><th>Lane</th><th>Client</th></tr></thead>
+      <tbody id="lanesBody"></tbody>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>Queue</h2>
+    <div id="queue"></div>
+  </div>
+
+  <div class="card">
+    <h2>Summary</h2>
+    <p>Served: <span id="served">0</span></p>
+    <p>Abandoned: <span id="abandoned">0</span></p>
+  </div>
+
+  <script>
+    const lanesBody = document.getElementById('lanesBody');
+    const queueEl = document.getElementById('queue');
+    const statusEl = document.getElementById('status');
+    const servedEl = document.getElementById('served');
+    const abandonedEl = document.getElementById('abandoned');
+
+    function renderSnapshot(snap) {
+      statusEl.textContent = new Date(snap.timestamp).toLocaleTimeString();
+
+      lanesBody.innerHTML = '';
+      const laneIds = Object.keys(snap.playing).map(Number).sort((a, b) => a - b);
+      if (laneIds.length === 0) {
+        lanesBody.innerHTML = '<tr><td colspan="2">Idle</td></tr>';
+      } else {
+        laneIds.forEach(lane => {
+          const row = document.createElement('tr');
+          row.innerHTML = `<td>${lane}</td><td>Client ${snap.playing[lane]}</td>`;
+          lanesBody.appendChild(row);
+        });
+      }
+
+      if (snap.waiting.length === 0) {
+        queueEl.textContent = 'Queue empty';
+      } else {
+        queueEl.innerHTML = '';
+        snap.waiting.forEach(id => {
+          const pill = document.createElement('span');
+          pill.className = 'pill';
+          pill.textContent = `Client ${id}`;
+          queueEl.appendChild(pill);
+        });
+      }
+
+      servedEl.textContent = snap.totalServed ?? 0;
+      abandonedEl.textContent = snap.totalAbandoned ?? 0;
+    }
+
+    const evtSource = new EventSource('/stream');
+    evtSource.onmessage = (event) => {
+      try {
+        const data = JSON.parse(event.data);
+        renderSnapshot(data);
+      } catch (err) {
+        console.error('Failed to parse snapshot', err);
+      }
+    };
+    evtSource.onerror = () => {
+      statusEl.textContent = 'Disconnected, retrying…';
+    };
+  </script>
+</body>
+</html>
+
